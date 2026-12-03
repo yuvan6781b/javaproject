@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Campus Grievance Desk</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="card animate-box">
+    <div class="top-row">
+      <div>
+        <h1>College Student Complaint Form</h1>
+        <p class="subtitle">Submitted grievances are stored in your local laptop database.</p>
+      </div>
+      <button type="button" class="btn-outline no-print" onclick="window.print()">Print as PDF</button>
+    </div>
+
+    <form action="/submit" method="POST">
+      <label>Student Name</label>
+      <input type="text" name="name" placeholder="Enter your full name" required />
+
+      <label>Roll Number</label>
+      <input type="text" name="rollNo" placeholder="e.g. 23CS045" required />
+
+      <label>Department</label>
+      <select name="department" required>
+        <option value="Computer Science">Computer Science</option>
+        <option value="Electronics">Electronics</option>
+        <option value="Mechanical">Mechanical</option>
+        <option value="Civil">Civil</option>
+        <option value="Commerce">Commerce</option>
+      </select>
+
+      <label>Complaint Category</label>
+      <select name="category" required>
+        <option value="Hostel & Mess">Hostel & Mess</option>
+        <option value="Classroom & Lab">Classroom & Lab</option>
+        <option value="Library & Wi-Fi">Library & Wi-Fi</option>
+        <option value="Transport">Transport</option>
+        <option value="Other">Other</option>
+      </select>
+
+      <label>Complaint Details</label>
+      <textarea name="message" rows="4" placeholder="Describe your problem..." required></textarea>
+
+      <div class="actions no-print">
+        <button type="submit" class="btn">Submit Complaint</button>
+        <a href="/records" class="btn-outline">View Database</a>
+      </div>
+    </form>
+  </div>
+</body>
+</html>
