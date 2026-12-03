@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import type {TypingDraft} from '../lib/laptopDb';
+import {saveComplaintRecord, type TypingDraft} from '../lib/laptopDb';
 
 export interface ComplaintEntry {
   id: string;
@@ -117,9 +117,12 @@ export function ComplaintForm({
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(draftPayload),
         });
-        if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
           const data = await res.json();
           setDraftSavedAt(data.draft?.updatedAt || draftPayload.updatedAt);
+        } else {
+          setDraftSavedAt(draftPayload.updatedAt);
         }
       } catch {
         setDraftSavedAt(draftPayload.updatedAt);
@@ -142,25 +145,15 @@ export function ComplaintForm({
 
     setSubmitting(true);
     try {
-      const response = await fetch('/api/complaints', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          name: name.trim(),
-          rollNo: rollNo.trim(),
-          email: email.trim(),
-          department,
-          category,
-          location: location.trim() || 'Main Campus',
-          message: message.trim(),
-        }),
+      const data = await saveComplaintRecord({
+        name: name.trim(),
+        rollNo: rollNo.trim(),
+        email: email.trim(),
+        department,
+        category,
+        location: location.trim() || 'Main Campus',
+        message: message.trim(),
       });
-
-      const data = await response.json();
-      if (!response.ok) {
-        setErrorMsg(data.error || 'Could not record your complaint.');
-        return;
-      }
 
       setLastSaved(data.entry);
       onDraftChange(null);
@@ -172,7 +165,7 @@ export function ComplaintForm({
       setMessage('');
       setDraftSavedAt(null);
     } catch {
-      setErrorMsg('Unable to reach the local laptop database service.');
+      setErrorMsg('Unable to save your complaint locally.');
     } finally {
       setSubmitting(false);
     }

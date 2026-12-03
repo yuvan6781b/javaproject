@@ -6,10 +6,13 @@ import {DataWorkspace} from './components/DataWorkspace';
 import {JavaCodeView} from './components/JavaCodeView';
 import {PrintReport} from './components/PrintReport';
 import {
+  deleteComplaintRecord,
   mirrorToLaptopDb,
   readDraftFromLaptopDb,
   readFromLaptopDb,
+  saveComplaintRecord,
   saveDraftToLaptopDb,
+  updateComplaintStatusRecord,
   type TypingDraft,
 } from './lib/laptopDb';
 
@@ -33,7 +36,8 @@ export default function App() {
 
         let serverEntries: ComplaintEntry[] = [];
         let serverDraft: TypingDraft | null = null;
-        if (serverRes && serverRes.ok) {
+        const serverContentType = serverRes?.headers.get('content-type') || '';
+        if (serverRes && serverRes.ok && serverContentType.includes('application/json')) {
           const data = await serverRes.json();
           serverEntries = data.entries || [];
           serverDraft = data.draft || null;
@@ -48,7 +52,12 @@ export default function App() {
           b.date.localeCompare(a.date)
         );
 
-        if (localEntries.length > 0 && merged.length > serverEntries.length) {
+        if (
+          serverRes?.ok &&
+          serverContentType.includes('application/json') &&
+          localEntries.length > 0 &&
+          merged.length > serverEntries.length
+        ) {
           fetch('/api/complaints/sync', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
@@ -88,27 +97,17 @@ export default function App() {
   }
 
   async function handleCommitDraft(draft: TypingDraft) {
-    const res = await fetch('/api/complaints', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        name: draft.name.trim(),
-        rollNo: draft.rollNo.trim(),
-        email: draft.email.trim(),
-        department: draft.department,
-        category: draft.category,
-        location: draft.location.trim() || 'Main Campus',
-        message: draft.message.trim(),
-      }),
+    const result = await saveComplaintRecord({
+      name: draft.name.trim(),
+      rollNo: draft.rollNo.trim(),
+      email: draft.email.trim(),
+      department: draft.department,
+      category: draft.category,
+      location: draft.location.trim() || 'Main Campus',
+      message: draft.message.trim(),
     });
-    if (res.ok) {
-      const data = await res.json();
-      const nextEntries: ComplaintEntry[] = data.entries || [];
-      setEntries(nextEntries);
-      setLiveDraft(null);
-      await mirrorToLaptopDb(nextEntries);
-      await saveDraftToLaptopDb(null);
-    }
+    setEntries(result.entries);
+    setLiveDraft(null);
   }
 
   async function handleDiscardDraft() {
@@ -126,43 +125,35 @@ export default function App() {
     const merged = Array.from(mergedMap.values()).sort((a, b) =>
       b.date.localeCompare(a.date)
     );
-    const res = await fetch('/api/complaints/sync', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({entries: merged}),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const nextEntries: ComplaintEntry[] = data.entries || merged;
-      setEntries(nextEntries);
-      await mirrorToLaptopDb(nextEntries);
+    try {
+      const res = await fetch('/api/complaints/sync', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({entries: merged}),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const data = await res.json();
+        const nextEntries: ComplaintEntry[] = data.entries || merged;
+        setEntries(nextEntries);
+        await mirrorToLaptopDb(nextEntries);
+        return;
+      }
+    } catch {
+      // Static fallback below
     }
+    setEntries(merged);
+    await mirrorToLaptopDb(merged);
   }
 
   async function handleToggleStatus(id: string, nextStatus: 'Open' | 'Resolved') {
-    const res = await fetch(`/api/complaints/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({status: nextStatus}),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const nextEntries: ComplaintEntry[] = data.entries || [];
-      setEntries(nextEntries);
-      mirrorToLaptopDb(nextEntries);
-    }
+    const nextEntries = await updateComplaintStatusRecord(id, nextStatus);
+    setEntries(nextEntries);
   }
 
   async function handleDelete(id: string) {
-    const res = await fetch(`/api/complaints/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const nextEntries: ComplaintEntry[] = data.entries || [];
-      setEntries(nextEntries);
-      mirrorToLaptopDb(nextEntries);
-    }
+    const nextEntries = await deleteComplaintRecord(id);
+    setEntries(nextEntries);
   }
 
   function handlePrintPdf() {

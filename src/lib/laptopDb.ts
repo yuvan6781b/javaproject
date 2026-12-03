@@ -11,6 +11,16 @@ export interface TypingDraft {
   updatedAt: string;
 }
 
+export interface NewComplaintInput {
+  name: string;
+  rollNo: string;
+  email: string;
+  department: string;
+  category: string;
+  location: string;
+  message: string;
+}
+
 const DB_NAME = 'CampusGrievanceLaptopDB';
 const RECORDS_STORE = 'complaints';
 const DRAFT_STORE = 'live_draft';
@@ -31,6 +41,12 @@ function openLaptopDb(): Promise<IDBDatabase> {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+function isJsonResponse(res: Response | null): res is Response {
+  if (!res || !res.ok) return false;
+  const contentType = res.headers.get('content-type') || '';
+  return contentType.includes('application/json');
 }
 
 export async function mirrorToLaptopDb(entries: ComplaintEntry[]): Promise<void> {
@@ -110,4 +126,94 @@ export async function readDraftFromLaptopDb(): Promise<TypingDraft | null> {
   } catch {
     return null;
   }
+}
+
+export async function saveComplaintRecord(
+  input: NewComplaintInput
+): Promise<{entry: ComplaintEntry; entries: ComplaintEntry[]}> {
+  try {
+    const res = await fetch('/api/complaints', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(input),
+    });
+    if (isJsonResponse(res)) {
+      const data = await res.json();
+      await mirrorToLaptopDb(data.entries || []);
+      await saveDraftToLaptopDb(null);
+      return {entry: data.entry, entries: data.entries || []};
+    }
+  } catch {
+    // Static hosting (e.g. GitHub Pages) falls back to IndexedDB
+  }
+
+  const now = new Date();
+  const dateStr = now.toISOString().slice(0, 16).replace('T', ' ');
+  const existing = await readFromLaptopDb();
+  const nextNum = existing.length + 1;
+  const entry: ComplaintEntry = {
+    id: `CMP-${String(nextNum).padStart(3, '0')}-${now.getTime().toString().slice(-4)}`,
+    date: dateStr,
+    name: input.name,
+    rollNo: input.rollNo,
+    email: input.email,
+    department: input.department,
+    category: input.category,
+    location: input.location || 'Main Campus',
+    status: 'Open',
+    message: input.message,
+  };
+  const updated = [entry, ...existing];
+  await mirrorToLaptopDb(updated);
+  await saveDraftToLaptopDb(null);
+  return {entry, entries: updated};
+}
+
+export async function updateComplaintStatusRecord(
+  id: string,
+  nextStatus: 'Open' | 'Resolved'
+): Promise<ComplaintEntry[]> {
+  try {
+    const res = await fetch(`/api/complaints/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({status: nextStatus}),
+    });
+    if (isJsonResponse(res)) {
+      const data = await res.json();
+      const entries: ComplaintEntry[] = data.entries || [];
+      await mirrorToLaptopDb(entries);
+      return entries;
+    }
+  } catch {
+    // Fallback to local IndexedDB on static hosting
+  }
+
+  const existing = await readFromLaptopDb();
+  const updated = existing.map((item) =>
+    item.id === id ? {...item, status: nextStatus} : item
+  );
+  await mirrorToLaptopDb(updated);
+  return updated;
+}
+
+export async function deleteComplaintRecord(id: string): Promise<ComplaintEntry[]> {
+  try {
+    const res = await fetch(`/api/complaints/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (isJsonResponse(res)) {
+      const data = await res.json();
+      const entries: ComplaintEntry[] = data.entries || [];
+      await mirrorToLaptopDb(entries);
+      return entries;
+    }
+  } catch {
+    // Fallback to local IndexedDB on static hosting
+  }
+
+  const existing = await readFromLaptopDb();
+  const remaining = existing.filter((item) => item.id !== id);
+  await mirrorToLaptopDb(remaining);
+  return remaining;
 }
