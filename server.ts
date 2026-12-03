@@ -18,8 +18,10 @@ export interface ComplaintRecord {
   department: string;
   category: string;
   location: string;
-  status: 'Open' | 'Resolved';
+  status: 'Open' | 'In Review' | 'Resolved';
   message: string;
+  facultyRemarks?: string;
+  assignedTo?: string;
 }
 
 export interface TypingDraft {
@@ -40,6 +42,12 @@ function cleanLine(value: unknown, maxLength: number): string {
     .replaceAll(DELIMITER, '')
     .trim()
     .slice(0, maxLength);
+}
+
+function normalizeStatus(value: unknown): 'Open' | 'In Review' | 'Resolved' {
+  if (value === 'Resolved') return 'Resolved';
+  if (value === 'In Review') return 'In Review';
+  return 'Open';
 }
 
 function readRecords(): ComplaintRecord[] {
@@ -65,6 +73,8 @@ function formatRecordBlock(record: ComplaintRecord): string {
     `Category: ${record.category}`,
     `Location: ${record.location}`,
     `Status: ${record.status}`,
+    `Assigned To: ${record.assignedTo || ''}`,
+    `Faculty Remarks: ${record.facultyRemarks || ''}`,
     `Complaint: ${record.message}`,
     DELIMITER,
     '',
@@ -99,7 +109,6 @@ async function startServer() {
   const app = express();
   app.use(express.json({limit: '128kb'}));
 
-  // Read all complaints and current live typing draft
   app.get('/api/complaints', (_req, res) => {
     try {
       const entries = readRecords();
@@ -111,7 +120,6 @@ async function startServer() {
     }
   });
 
-  // Sync client-side laptop IndexedDB records back to server if server restarted
   app.post('/api/complaints/sync', (req, res) => {
     try {
       const incoming = Array.isArray(req.body?.entries) ? req.body.entries : [];
@@ -123,7 +131,7 @@ async function startServer() {
       for (const item of incoming) {
         if (item?.id && !byId.has(item.id)) {
           byId.set(item.id, {
-            id: cleanLine(item.id, 40),
+            id: cleanLine(item.id, 64),
             date: cleanLine(item.date, 40),
             name: cleanLine(item.name, 100),
             rollNo: cleanLine(item.rollNo, 40),
@@ -131,8 +139,10 @@ async function startServer() {
             department: cleanLine(item.department, 80),
             category: cleanLine(item.category, 80),
             location: cleanLine(item.location, 80) || 'Main Campus',
-            status: item.status === 'Resolved' ? 'Resolved' : 'Open',
+            status: normalizeStatus(item.status),
             message: cleanLine(item.message, 1500),
+            facultyRemarks: cleanLine(item.facultyRemarks, 500),
+            assignedTo: cleanLine(item.assignedTo, 100),
           });
         }
       }
@@ -147,7 +157,6 @@ async function startServer() {
     }
   });
 
-  // Append a new complaint to local laptop database
   app.post('/api/complaints', (req, res) => {
     try {
       const name = cleanLine(req.body?.name, 100);
@@ -180,6 +189,8 @@ async function startServer() {
         location,
         status: 'Open',
         message,
+        facultyRemarks: '',
+        assignedTo: '',
       };
 
       const updated = [record, ...existing];
@@ -195,7 +206,6 @@ async function startServer() {
     }
   });
 
-  // Save what a student is currently typing in real time
   app.put('/api/draft', (req, res) => {
     try {
       const draft: TypingDraft = {
@@ -227,7 +237,6 @@ async function startServer() {
     }
   });
 
-  // Clear live typing draft
   app.delete('/api/draft', (_req, res) => {
     try {
       if (fs.existsSync(DRAFT_FILE)) {
@@ -240,25 +249,34 @@ async function startServer() {
     }
   });
 
-  // Toggle complaint status (Open / Resolved)
   app.patch('/api/complaints/:id', (req, res) => {
     try {
       const targetId = req.params.id;
-      const nextStatus: 'Open' | 'Resolved' =
-        req.body?.status === 'Resolved' ? 'Resolved' : 'Open';
       const current = readRecords();
-      const updated = current.map((item) =>
-        item.id === targetId ? {...item, status: nextStatus} : item
-      );
+      const updated = current.map((item) => {
+        if (item.id !== targetId) return item;
+        return {
+          ...item,
+          status:
+            req.body?.status !== undefined ? normalizeStatus(req.body.status) : item.status,
+          facultyRemarks:
+            req.body?.facultyRemarks !== undefined
+              ? cleanLine(req.body.facultyRemarks, 500)
+              : item.facultyRemarks || '',
+          assignedTo:
+            req.body?.assignedTo !== undefined
+              ? cleanLine(req.body.assignedTo, 100)
+              : item.assignedTo || '',
+        };
+      });
       writeAllRecords(updated);
       res.json({entries: updated});
     } catch (error) {
-      console.error('Failed to update complaint status:', error);
-      res.status(500).json({error: 'Unable to update complaint status'});
+      console.error('Failed to update complaint:', error);
+      res.status(500).json({error: 'Unable to update complaint'});
     }
   });
 
-  // Delete a specific complaint entry
   app.delete('/api/complaints/:id', (req, res) => {
     try {
       const targetId = req.params.id;

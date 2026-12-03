@@ -6,12 +6,14 @@ import {
   signInWithPopup,
   type User,
 } from 'firebase/auth';
+import {getFirestore} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const SCOPES = ['https://www.googleapis.com/auth/spreadsheets'];
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
+export const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 const provider = new GoogleAuthProvider();
 for (const scope of SCOPES) {
@@ -20,6 +22,15 @@ for (const scope of SCOPES) {
 
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+
+export function onFirebaseAuthChange(callback: (user: User | null) => void) {
+  return onAuthStateChanged(auth, (user) => {
+    if (!user) {
+      cachedAccessToken = null;
+    }
+    callback(user);
+  });
+}
 
 export function initAuth(
   onAuthSuccess?: (user: User, token: string) => void,
@@ -46,7 +57,7 @@ export async function googleSignIn(): Promise<{user: User; accessToken: string} 
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Failed to obtain Google Sheets access token.');
+      throw new Error('Failed to obtain Google access token.');
     }
     cachedAccessToken = credential.accessToken;
     return {user: result.user, accessToken: cachedAccessToken};

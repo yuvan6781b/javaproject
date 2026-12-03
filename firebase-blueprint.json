@@ -1,0 +1,124 @@
+{
+  "entities": {
+    "Complaint": {
+      "title": "Complaint",
+      "description": "A student grievance or complaint submitted to the college grievance cell.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique reference ID of the complaint."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Formatted submission timestamp."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Student full name."
+        },
+        "rollNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-\\/ ]+$",
+          "description": "Student roll or register number."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Student college email address."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Academic department name."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Complaint category."
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Campus block or room location."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Open", "In Review", "Resolved"],
+          "description": "Current resolution status managed by faculty/staff."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "description": "Detailed complaint description."
+        },
+        "facultyRemarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Action taken or remarks entered by faculty/staff."
+        },
+        "assignedTo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Staff or faculty member handling the complaint."
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the submitting student."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "name",
+        "rollNo",
+        "email",
+        "department",
+        "category",
+        "location",
+        "status",
+        "message",
+        "studentUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/complaints/{complaintId}": {
+      "schema": {
+        "$ref": "#/entities/Complaint"
+      },
+      "description": "Student grievance records viewable by faculty/staff and the submitting student."
+    }
+  }
+}

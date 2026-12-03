@@ -1,0 +1,126 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUid(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128 && uid.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerAdmin() {
+      return isSignedIn() && request.auth.token.email == 'yuvanshankar6781@gmail.com';
+    }
+
+    function isValidComplaint(data) {
+      return data.keys().hasAll([
+        'id',
+        'date',
+        'name',
+        'rollNo',
+        'email',
+        'department',
+        'category',
+        'location',
+        'status',
+        'message',
+        'studentUid',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id',
+        'date',
+        'name',
+        'rollNo',
+        'email',
+        'department',
+        'category',
+        'location',
+        'status',
+        'message',
+        'facultyRemarks',
+        'assignedTo',
+        'studentUid',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.date is string && data.date.size() >= 1 && data.date.size() <= 40
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && data.rollNo is string && data.rollNo.size() >= 1 && data.rollNo.size() <= 40 && data.rollNo.matches('^[a-zA-Z0-9_\\-\\/ ]+$')
+      && data.email is string && data.email.size() <= 120
+      && data.department is string && data.department.size() >= 1 && data.department.size() <= 80
+      && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+      && data.location is string && data.location.size() >= 1 && data.location.size() <= 80
+      && data.status in ['Open', 'In Review', 'Resolved']
+      && data.message is string && data.message.size() >= 1 && data.message.size() <= 1500
+      && (!('facultyRemarks' in data) || (data.facultyRemarks is string && data.facultyRemarks.size() <= 500))
+      && (!('assignedTo' in data) || (data.assignedTo is string && data.assignedTo.size() <= 100))
+      && isValidUid(data.studentUid)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /complaints/{complaintId} {
+      allow get: if isValidId(complaintId) && (
+        isOwnerAdmin() || (isSignedIn() && existing().studentUid == request.auth.uid)
+      );
+
+      allow list: if isOwnerAdmin() || (
+        isSignedIn() && resource.data.studentUid == request.auth.uid
+      );
+
+      allow create: if isValidId(complaintId)
+        && isSignedIn()
+        && isValidComplaint(incoming())
+        && incoming().id == complaintId
+        && incoming().studentUid == request.auth.uid
+        && incoming().status == 'Open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('facultyRemarks' in incoming()) || incoming().facultyRemarks == '')
+        && (!('assignedTo' in incoming()) || incoming().assignedTo == '');
+
+      allow update: if isValidId(complaintId)
+        && isSignedIn()
+        && isValidComplaint(incoming())
+        && incoming().id == existing().id
+        && incoming().studentUid == existing().studentUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwnerAdmin()
+          || (
+            existing().studentUid == request.auth.uid
+            && existing().status != 'Resolved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['message', 'location', 'category', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(complaintId) && (
+        isOwnerAdmin()
+        || (isSignedIn() && existing().studentUid == request.auth.uid && existing().status != 'Resolved')
+      );
+    }
+  }
+}

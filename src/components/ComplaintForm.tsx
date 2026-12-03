@@ -1,5 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
+import type {User} from 'firebase/auth';
 import {saveComplaintRecord, type TypingDraft} from '../lib/laptopDb';
+import {createComplaintInFirestore} from '../lib/firestoreComplaints';
 
 export interface ComplaintEntry {
   id: string;
@@ -10,18 +12,23 @@ export interface ComplaintEntry {
   department: string;
   category: string;
   location: string;
-  status: 'Open' | 'Resolved';
+  status: 'Open' | 'In Review' | 'Resolved';
   message: string;
+  facultyRemarks?: string;
+  assignedTo?: string;
+  studentUid?: string;
 }
 
 interface ComplaintFormProps {
   totalCount: number;
   openCount: number;
   resolvedCount: number;
+  firebaseUser: User | null;
+  onGoogleSignIn: () => Promise<void>;
   initialDraft: TypingDraft | null;
   onDraftChange: (draft: TypingDraft | null) => void;
   onSubmitted: (entry: ComplaintEntry, entries: ComplaintEntry[]) => void;
-  onOpenDatabase: () => void;
+  onOpenFacultySheet: () => void;
 }
 
 const DEPARTMENTS = [
@@ -46,41 +53,49 @@ export function ComplaintForm({
   totalCount,
   openCount,
   resolvedCount,
+  firebaseUser,
+  onGoogleSignIn,
   initialDraft,
   onDraftChange,
   onSubmitted,
-  onOpenDatabase,
+  onOpenFacultySheet,
 }: ComplaintFormProps) {
-  const [name, setName] = useState(initialDraft?.name || '');
+  const [name, setName] = useState(initialDraft?.name || firebaseUser?.displayName || '');
   const [rollNo, setRollNo] = useState(initialDraft?.rollNo || '');
-  const [email, setEmail] = useState(initialDraft?.email || '');
+  const [email, setEmail] = useState(initialDraft?.email || firebaseUser?.email || '');
   const [department, setDepartment] = useState(initialDraft?.department || DEPARTMENTS[0]);
   const [category, setCategory] = useState(initialDraft?.category || CATEGORIES[0]);
   const [location, setLocation] = useState(initialDraft?.location || '');
   const [message, setMessage] = useState(initialDraft?.message || '');
   const [submitting, setSubmitting] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(initialDraft?.updatedAt || null);
   const [errorMsg, setErrorMsg] = useState('');
   const [lastSaved, setLastSaved] = useState<ComplaintEntry | null>(null);
   const hydratedRef = useRef(false);
 
-  // Sync if initialDraft loads asynchronously on startup
   useEffect(() => {
     if (!hydratedRef.current && initialDraft) {
       hydratedRef.current = true;
-      setName(initialDraft.name || '');
+      setName(initialDraft.name || firebaseUser?.displayName || '');
       setRollNo(initialDraft.rollNo || '');
-      setEmail(initialDraft.email || '');
+      setEmail(initialDraft.email || firebaseUser?.email || '');
       setDepartment(initialDraft.department || DEPARTMENTS[0]);
       setCategory(initialDraft.category || CATEGORIES[0]);
       setLocation(initialDraft.location || '');
       setMessage(initialDraft.message || '');
       setDraftSavedAt(initialDraft.updatedAt || null);
     }
-  }, [initialDraft]);
+  }, [initialDraft, firebaseUser]);
 
-  // Auto-save student typing in real time to local laptop database + server
+  useEffect(() => {
+    if (firebaseUser) {
+      if (!name && firebaseUser.displayName) setName(firebaseUser.displayName);
+      if (!email && firebaseUser.email) setEmail(firebaseUser.email);
+    }
+  }, [firebaseUser]);
+
   useEffect(() => {
     const hasTyped = Boolean(
       name.trim() || rollNo.trim() || email.trim() || location.trim() || message.trim()
@@ -155,17 +170,23 @@ export function ComplaintForm({
         message: message.trim(),
       });
 
+      if (firebaseUser && firebaseUser.emailVerified) {
+        await createComplaintInFirestore(firebaseUser, data.entry);
+      }
+
       setLastSaved(data.entry);
       onDraftChange(null);
       onSubmitted(data.entry, data.entries);
-      setName('');
+      setName(firebaseUser?.displayName || '');
       setRollNo('');
-      setEmail('');
+      setEmail(firebaseUser?.email || '');
       setLocation('');
       setMessage('');
       setDraftSavedAt(null);
-    } catch {
-      setErrorMsg('Unable to save your complaint locally.');
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to submit your complaint right now.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -189,6 +210,18 @@ export function ComplaintForm({
     }
   }
 
+  async function handleSignInClick() {
+    setSigningIn(true);
+    setErrorMsg('');
+    try {
+      await onGoogleSignIn();
+    } catch {
+      setErrorMsg('Google sign-in was cancelled.');
+    } finally {
+      setSigningIn(false);
+    }
+  }
+
   return (
     <section className="mx-auto max-w-6xl px-6 py-10 md:py-14">
       <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-start">
@@ -200,9 +233,10 @@ export function ComplaintForm({
             Student Grievance &amp; Complaint Portal
           </h1>
           <p className="mt-4 text-[15px] leading-relaxed text-stone-600">
-            Every detail you type is automatically saved in real time and permanently recorded in
-            your local database upon submission. All records remain accessible in the Complaint
-            Database for review and PDF printing.
+            Submit academic, hostel, laboratory, or campus facility grievances through the official
+            online register. Submitted complaints flow directly into the Excel-style{' '}
+            <span className="font-medium text-stone-900">Faculty Sheet</span> for staff review and
+            resolution.
           </p>
 
           <dl className="mt-8 divide-y divide-[#E5E1D8] border-y border-[#E5E1D8]">
@@ -219,10 +253,60 @@ export function ComplaintForm({
               <dd className="font-mono font-medium tabular-nums text-stone-900">{resolvedCount}</dd>
             </div>
             <div className="flex items-baseline justify-between py-3.5 text-sm">
-              <dt className="text-stone-500">Input capture</dt>
-              <dd className="font-medium text-stone-900">Live Auto-Save Enabled</dd>
+              <dt className="text-stone-500">Cloud sync status</dt>
+              <dd className="font-medium text-stone-900">
+                {firebaseUser ? 'Connected to Faculty Sheet' : 'Local Only (Sign in for Cloud)'}
+              </dd>
             </div>
           </dl>
+
+          {!firebaseUser && (
+            <div className="mt-6 rounded-xl border border-[#E5E1D8] bg-white p-4">
+              <p className="text-xs text-stone-600 leading-relaxed mb-3">
+                Sign in with your college Google account so your complaint is delivered directly to
+                the live Faculty Sheet across all devices.
+              </p>
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={handleSignInClick}
+                className="gsi-material-button"
+              >
+                <div className="gsi-material-button-state" />
+                <div className="gsi-material-button-content-wrapper">
+                  <div className="gsi-material-button-icon">
+                    <svg
+                      version="1.1"
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 48 48"
+                      style={{display: 'block'}}
+                    >
+                      <path
+                        fill="#EA4335"
+                        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                      />
+                      <path
+                        fill="#4285F4"
+                        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                      />
+                      <path fill="none" d="M0 0h48v48H0z" />
+                    </svg>
+                  </div>
+                  <span className="gsi-material-button-contents">
+                    {signingIn ? 'Signing in...' : 'Sign in with Google'}
+                  </span>
+                </div>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-7 animate-fade-slide-up">
@@ -247,7 +331,7 @@ export function ComplaintForm({
                   </svg>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-emerald-950">
-                      Complaint recorded in database
+                      Complaint recorded and sent to Faculty Sheet
                     </p>
                     <p className="mt-1 text-xs text-emerald-900/80 font-mono tabular-nums">
                       {lastSaved.id} · {lastSaved.date} · {lastSaved.rollNo}
@@ -255,10 +339,10 @@ export function ComplaintForm({
                     <div className="mt-3">
                       <button
                         type="button"
-                        onClick={onOpenDatabase}
+                        onClick={onOpenFacultySheet}
                         className="text-xs font-medium text-[#1E3A8A] underline underline-offset-4 hover:text-[#172554] whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        View record in Complaint Database
+                        View in Faculty Sheet
                       </button>
                     </div>
                   </div>
@@ -441,7 +525,7 @@ export function ComplaintForm({
                   disabled={submitting}
                   className="btn-press rounded-lg bg-[#1E3A8A] px-6 py-2.5 text-sm font-medium text-white hover:bg-[#172554] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {submitting ? 'Saving Record...' : 'Submit Complaint'}
+                  {submitting ? 'Submitting...' : 'Submit Complaint'}
                 </button>
               </div>
             </form>

@@ -14,6 +14,7 @@ export function PrintReport({entries}: PrintReportProps) {
   });
 
   const openCount = entries.filter((e) => e.status === 'Open').length;
+  const reviewCount = entries.filter((e) => e.status === 'In Review').length;
   const resolvedCount = entries.filter((e) => e.status === 'Resolved').length;
 
   return (
@@ -24,59 +25,71 @@ export function PrintReport({entries}: PrintReportProps) {
             Office of Student Affairs · Grievance Redressal Cell
           </p>
           <h1 className="mt-1 text-2xl font-display font-semibold text-stone-950">
-            Campus Grievance Desk — Official Complaint Register
+            Campus Grievance Desk — Faculty Complaint Sheet
           </h1>
         </div>
         <div className="text-right text-xs text-stone-700 font-mono tabular-nums">
           <p>Printed: {printedAt}</p>
           <p>
-            Total: {entries.length} · Open: {openCount} · Resolved: {resolvedCount}
+            Total: {entries.length} · Open: {openCount} · In Review: {reviewCount} · Resolved:{' '}
+            {resolvedCount}
           </p>
         </div>
       </div>
 
       {entries.length === 0 ? (
         <div className="mt-8 border border-stone-300 p-6 text-sm text-stone-700">
-          No student complaints are currently recorded in the local laptop database.
+          No student complaints are currently recorded.
         </div>
       ) : (
         <table className="mt-6 w-full border-collapse text-left text-xs">
           <thead>
-            <tr className="border-b border-stone-900 bg-stone-100">
-              <th className="py-2 px-2.5 font-semibold">Ref. ID</th>
-              <th className="py-2 px-2.5 font-semibold">Date</th>
-              <th className="py-2 px-2.5 font-semibold">Student / Roll No.</th>
-              <th className="py-2 px-2.5 font-semibold">Dept. &amp; Category</th>
-              <th className="py-2 px-2.5 font-semibold">Complaint Details</th>
-              <th className="py-2 px-2.5 font-semibold">Status</th>
+            <tr className="border border-stone-400 bg-stone-100">
+              <th className="border border-stone-300 py-2 px-2 font-semibold">#</th>
+              <th className="border border-stone-300 py-2 px-2 font-semibold">Ref. ID</th>
+              <th className="border border-stone-300 py-2 px-2 font-semibold">Date</th>
+              <th className="border border-stone-300 py-2 px-2 font-semibold">Student / Roll No.</th>
+              <th className="border border-stone-300 py-2 px-2 font-semibold">Dept. &amp; Category</th>
+              <th className="border border-stone-300 py-2 px-2 font-semibold">Complaint Details</th>
+              <th className="border border-stone-300 py-2 px-2 font-semibold">Status &amp; Remarks</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-stone-300">
-            {entries.map((entry) => (
+          <tbody>
+            {entries.map((entry, idx) => (
               <tr key={entry.id} className="align-top break-inside-avoid">
-                <td className="py-2.5 px-2.5 font-mono whitespace-nowrap tabular-nums">
+                <td className="border border-stone-300 py-2 px-2 font-mono tabular-nums">
+                  {idx + 1}
+                </td>
+                <td className="border border-stone-300 py-2 px-2 font-mono whitespace-nowrap tabular-nums">
                   {entry.id}
                 </td>
-                <td className="py-2.5 px-2.5 font-mono whitespace-nowrap tabular-nums">
+                <td className="border border-stone-300 py-2 px-2 font-mono whitespace-nowrap tabular-nums">
                   {entry.date}
                 </td>
-                <td className="py-2.5 px-2.5">
+                <td className="border border-stone-300 py-2 px-2">
                   <div className="font-medium text-stone-950">{entry.name}</div>
                   <div className="font-mono text-[11px] text-stone-600">{entry.rollNo}</div>
-                  {entry.email && (
-                    <div className="text-[11px] text-stone-600">{entry.email}</div>
-                  )}
                 </td>
-                <td className="py-2.5 px-2.5">
+                <td className="border border-stone-300 py-2 px-2">
                   <div className="font-medium">{entry.department}</div>
                   <div className="text-stone-700">{entry.category}</div>
                   <div className="text-[11px] text-stone-600">{entry.location}</div>
                 </td>
-                <td className="py-2.5 px-2.5 leading-relaxed text-stone-900">
+                <td className="border border-stone-300 py-2 px-2 leading-relaxed text-stone-900">
                   {entry.message}
                 </td>
-                <td className="py-2.5 px-2.5 font-medium whitespace-nowrap">
-                  {entry.status}
+                <td className="border border-stone-300 py-2 px-2">
+                  <div className="font-medium">{entry.status}</div>
+                  {entry.assignedTo && (
+                    <div className="text-[11px] text-stone-700 mt-0.5">
+                      Staff: {entry.assignedTo}
+                    </div>
+                  )}
+                  {entry.facultyRemarks && (
+                    <div className="text-[11px] text-stone-700 mt-0.5">
+                      Note: {entry.facultyRemarks}
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}

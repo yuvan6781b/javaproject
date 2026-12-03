@@ -18,6 +18,8 @@ const SHEET_HEADERS = [
   'Campus Block',
   'Status',
   'Complaint Details',
+  'Assigned Staff',
+  'Faculty Remarks',
 ];
 
 export function extractSpreadsheetId(input: string): string {
@@ -54,7 +56,7 @@ export async function createComplaintSpreadsheet(
     created.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}`;
 
   // Write header row to the dynamically discovered sheet tab
-  const range = `${sheetTitle}!A1:J1`;
+  const range = `${sheetTitle}!A1:L1`;
   const headerRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`,
     {
@@ -126,7 +128,7 @@ export async function readComplaintsFromSheet(
   accessToken: string,
   meta: SheetMetadata
 ): Promise<ComplaintEntry[]> {
-  const range = `${meta.sheetTitle}!A1:J1000`;
+  const range = `${meta.sheetTitle}!A1:L1000`;
   const res = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(meta.spreadsheetId)}/values/${encodeURIComponent(range)}`,
     {
@@ -161,8 +163,15 @@ export async function readComplaintsFromSheet(
       department: row[5] || '',
       category: row[6] || '',
       location: row[7] || 'Main Campus',
-      status: row[8] === 'Resolved' ? 'Resolved' : 'Open',
+      status:
+        row[8] === 'Resolved'
+          ? 'Resolved'
+          : row[8] === 'In Review'
+            ? 'In Review'
+            : 'Open',
       message: row[9] || '',
+      assignedTo: row[10] || '',
+      facultyRemarks: row[11] || '',
     });
   }
   return entries;
@@ -173,7 +182,7 @@ export async function syncComplaintsToSheet(
   meta: SheetMetadata,
   entries: ComplaintEntry[]
 ): Promise<void> {
-  const clearRange = `${meta.sheetTitle}!A1:J1000`;
+  const clearRange = `${meta.sheetTitle}!A1:L1000`;
   const clearRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(meta.spreadsheetId)}/values/${encodeURIComponent(clearRange)}:clear`,
     {
@@ -203,10 +212,12 @@ export async function syncComplaintsToSheet(
       e.location,
       e.status,
       e.message,
+      e.assignedTo || '',
+      e.facultyRemarks || '',
     ]),
   ];
 
-  const writeRange = `${meta.sheetTitle}!A1:J${rows.length}`;
+  const writeRange = `${meta.sheetTitle}!A1:L${rows.length}`;
   const writeRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(meta.spreadsheetId)}/values/${encodeURIComponent(writeRange)}?valueInputOption=USER_ENTERED`,
     {

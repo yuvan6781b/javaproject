@@ -162,6 +162,8 @@ export async function saveComplaintRecord(
     location: input.location || 'Main Campus',
     status: 'Open',
     message: input.message,
+    facultyRemarks: '',
+    assignedTo: '',
   };
   const updated = [entry, ...existing];
   await mirrorToLaptopDb(updated);
@@ -169,15 +171,19 @@ export async function saveComplaintRecord(
   return {entry, entries: updated};
 }
 
-export async function updateComplaintStatusRecord(
+export async function updateComplaintRecord(
   id: string,
-  nextStatus: 'Open' | 'Resolved'
+  patch: {
+    status?: 'Open' | 'In Review' | 'Resolved';
+    facultyRemarks?: string;
+    assignedTo?: string;
+  }
 ): Promise<ComplaintEntry[]> {
   try {
     const res = await fetch(`/api/complaints/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({status: nextStatus}),
+      body: JSON.stringify(patch),
     });
     if (isJsonResponse(res)) {
       const data = await res.json();
@@ -191,7 +197,7 @@ export async function updateComplaintStatusRecord(
 
   const existing = await readFromLaptopDb();
   const updated = existing.map((item) =>
-    item.id === id ? {...item, status: nextStatus} : item
+    item.id === id ? {...item, ...patch} : item
   );
   await mirrorToLaptopDb(updated);
   return updated;

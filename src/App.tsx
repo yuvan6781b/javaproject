@@ -1,7 +1,8 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {Printer} from 'lucide-react';
+import type {User} from 'firebase/auth';
 import {ComplaintForm, type ComplaintEntry} from './components/ComplaintForm';
-import {DatabaseView} from './components/DatabaseView';
+import {FacultySheetView} from './components/FacultySheetView';
 import {DataWorkspace} from './components/DataWorkspace';
 import {JavaCodeView} from './components/JavaCodeView';
 import {PrintReport} from './components/PrintReport';
@@ -12,23 +13,38 @@ import {
   readFromLaptopDb,
   saveComplaintRecord,
   saveDraftToLaptopDb,
-  updateComplaintStatusRecord,
+  updateComplaintRecord,
   type TypingDraft,
 } from './lib/laptopDb';
+import {googleSignIn, onFirebaseAuthChange} from './lib/workspaceAuth';
+import {
+  createComplaintInFirestore,
+  deleteComplaintInFirestore,
+  subscribeFirestoreComplaints,
+  testFirestoreConnection,
+  updateComplaintInFirestore,
+} from './lib/firestoreComplaints';
 
-type ActiveTab = 'form' | 'database' | 'workspace' | 'java';
+type ActiveTab = 'form' | 'sheet' | 'workspace' | 'java';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('form');
-  const [entries, setEntries] = useState<ComplaintEntry[]>([]);
+  const [localEntries, setLocalEntries] = useState<ComplaintEntry[]>([]);
+  const [cloudEntries, setCloudEntries] = useState<ComplaintEntry[]>([]);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [liveDraft, setLiveDraft] = useState<TypingDraft | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    testFirestoreConnection();
+  }, []);
+
+  // Load local laptop DB & server DB
+  useEffect(() => {
     let ignore = false;
     async function loadDatabase() {
       try {
-        const [localEntries, localDraft, serverRes] = await Promise.all([
+        const [localRows, localDraft, serverRes] = await Promise.all([
           readFromLaptopDb(),
           readDraftFromLaptopDb(),
           fetch('/api/complaints').catch(() => null),
@@ -45,7 +61,7 @@ export default function App() {
 
         const mergedMap = new Map<string, ComplaintEntry>();
         for (const item of serverEntries) mergedMap.set(item.id, item);
-        for (const item of localEntries) {
+        for (const item of localRows) {
           if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
         }
         const merged = Array.from(mergedMap.values()).sort((a, b) =>
@@ -55,7 +71,7 @@ export default function App() {
         if (
           serverRes?.ok &&
           serverContentType.includes('application/json') &&
-          localEntries.length > 0 &&
+          localRows.length > 0 &&
           merged.length > serverEntries.length
         ) {
           fetch('/api/complaints/sync', {
@@ -67,7 +83,7 @@ export default function App() {
 
         const resolvedDraft = serverDraft || localDraft;
         if (!ignore) {
-          setEntries(merged);
+          setLocalEntries(merged);
           setLiveDraft(resolvedDraft);
           await mirrorToLaptopDb(merged);
           if (resolvedDraft) {
@@ -84,13 +100,57 @@ export default function App() {
     };
   }, []);
 
+  // Subscribe to Firestore complaints when authenticated
+  useEffect(() => {
+    let unsubSnapshot: (() => void) | null = null;
+    const unsubAuth = onFirebaseAuthChange((user) => {
+      setFirebaseUser(user);
+      if (unsubSnapshot) {
+        unsubSnapshot();
+        unsubSnapshot = null;
+      }
+      if (user && user.emailVerified) {
+        unsubSnapshot = subscribeFirestoreComplaints(
+          user,
+          (rows) => {
+            setCloudEntries(rows);
+          },
+          (err) => {
+            console.error('Firestore subscription error:', err.message);
+          }
+        );
+      } else {
+        setCloudEntries([]);
+      }
+    });
+
+    return () => {
+      unsubAuth();
+      if (unsubSnapshot) unsubSnapshot();
+    };
+  }, []);
+
+  // Combined entries: cloud entries take priority by ID, merged with local laptop entries
+  const entries = useMemo(() => {
+    const map = new Map<string, ComplaintEntry>();
+    for (const item of cloudEntries) map.set(item.id, item);
+    for (const item of localEntries) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
+  }, [cloudEntries, localEntries]);
+
+  async function handleGoogleSignIn() {
+    await googleSignIn();
+  }
+
   function handleDraftChange(draft: TypingDraft | null) {
     setLiveDraft(draft);
     saveDraftToLaptopDb(draft);
   }
 
   function handleSubmitted(_entry: ComplaintEntry, nextEntries: ComplaintEntry[]) {
-    setEntries(nextEntries);
+    setLocalEntries(nextEntries);
     setLiveDraft(null);
     mirrorToLaptopDb(nextEntries);
     saveDraftToLaptopDb(null);
@@ -106,7 +166,10 @@ export default function App() {
       location: draft.location.trim() || 'Main Campus',
       message: draft.message.trim(),
     });
-    setEntries(result.entries);
+    if (firebaseUser && firebaseUser.emailVerified) {
+      await createComplaintInFirestore(firebaseUser, result.entry);
+    }
+    setLocalEntries(result.entries);
     setLiveDraft(null);
   }
 
@@ -118,7 +181,7 @@ export default function App() {
 
   async function handleImportFromWorkspace(imported: ComplaintEntry[]) {
     const mergedMap = new Map<string, ComplaintEntry>();
-    for (const item of entries) mergedMap.set(item.id, item);
+    for (const item of localEntries) mergedMap.set(item.id, item);
     for (const item of imported) {
       if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
     }
@@ -135,25 +198,38 @@ export default function App() {
       if (res.ok && contentType.includes('application/json')) {
         const data = await res.json();
         const nextEntries: ComplaintEntry[] = data.entries || merged;
-        setEntries(nextEntries);
+        setLocalEntries(nextEntries);
         await mirrorToLaptopDb(nextEntries);
         return;
       }
     } catch {
       // Static fallback below
     }
-    setEntries(merged);
+    setLocalEntries(merged);
     await mirrorToLaptopDb(merged);
   }
 
-  async function handleToggleStatus(id: string, nextStatus: 'Open' | 'Resolved') {
-    const nextEntries = await updateComplaintStatusRecord(id, nextStatus);
-    setEntries(nextEntries);
+  async function handleUpdateRow(
+    id: string,
+    patch: {
+      status?: 'Open' | 'In Review' | 'Resolved';
+      facultyRemarks?: string;
+      assignedTo?: string;
+    }
+  ) {
+    const nextLocal = await updateComplaintRecord(id, patch);
+    setLocalEntries(nextLocal);
+    if (firebaseUser && firebaseUser.emailVerified && cloudEntries.some((c) => c.id === id)) {
+      await updateComplaintInFirestore(id, patch);
+    }
   }
 
   async function handleDelete(id: string) {
-    const nextEntries = await deleteComplaintRecord(id);
-    setEntries(nextEntries);
+    const nextLocal = await deleteComplaintRecord(id);
+    setLocalEntries(nextLocal);
+    if (firebaseUser && firebaseUser.emailVerified && cloudEntries.some((c) => c.id === id)) {
+      await deleteComplaintInFirestore(id);
+    }
   }
 
   function handlePrintPdf() {
@@ -166,7 +242,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF8F5] text-[#1C1917] print:bg-white">
       <header className="border-b border-[#E5E1D8] bg-white/85 backdrop-blur-sm sticky top-0 z-20 print:hidden">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-4">
+        <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-8 px-6 py-4">
           <a
             href="#top"
             onClick={(e) => {
@@ -188,18 +264,18 @@ export default function App() {
                   : 'border-transparent hover:text-stone-900'
               }`}
             >
-              Submit Complaint
+              Student Form
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('database')}
+              onClick={() => setActiveTab('sheet')}
               className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                activeTab === 'database'
+                activeTab === 'sheet'
                   ? 'border-[#1E3A8A] text-stone-900'
                   : 'border-transparent hover:text-stone-900'
               }`}
             >
-              Complaint Database
+              Faculty Sheet
             </button>
             <button
               type="button"
@@ -244,21 +320,25 @@ export default function App() {
             totalCount={entries.length}
             openCount={openCount}
             resolvedCount={resolvedCount}
+            firebaseUser={firebaseUser}
+            onGoogleSignIn={handleGoogleSignIn}
             initialDraft={liveDraft}
             onDraftChange={handleDraftChange}
             onSubmitted={handleSubmitted}
-            onOpenDatabase={() => setActiveTab('database')}
+            onOpenFacultySheet={() => setActiveTab('sheet')}
           />
         )}
 
-        {activeTab === 'database' && (
-          <DatabaseView
+        {activeTab === 'sheet' && (
+          <FacultySheetView
             entries={entries}
             liveDraft={liveDraft}
             loading={loading}
+            firebaseUser={firebaseUser}
+            onGoogleSignIn={handleGoogleSignIn}
             onCommitDraft={handleCommitDraft}
             onDiscardDraft={handleDiscardDraft}
-            onToggleStatus={handleToggleStatus}
+            onUpdateRow={handleUpdateRow}
             onDelete={handleDelete}
             onGoToForm={() => setActiveTab('form')}
           />
@@ -277,9 +357,9 @@ export default function App() {
       <PrintReport entries={entries} />
 
       <footer className="border-t border-[#E5E1D8] bg-[#FAF8F5] print:hidden">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-5 text-xs text-stone-500">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-4 px-6 py-5 text-xs text-stone-500">
           <span>Campus Grievance Desk · Office of Student Affairs</span>
-          <span>Local Laptop Database &amp; Google Sheets Workspace</span>
+          <span>Faculty Excel Sheet &amp; Cloud Database</span>
         </div>
       </footer>
     </div>
